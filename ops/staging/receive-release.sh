@@ -114,4 +114,56 @@ for service in "3311/api/health/drvo-api" "3310/health/drvo-web"; do
   done
   [[ "$ready" -eq 1 ]] || { echo "Health check failed: $expected" >&2; exit 1; }
 done
+# Retention is opt-in on the host until an operator verifies this directory is
+# exclusive to these two managed services. Keep the last healthy predecessor
+# locally until an independently tested offsite rollback is available.
+prune_historical_releases() {
+  local policy=/etc/drvoerp-release-retention.enabled
+  local candidate name extra mounts link target protected
+  [[ -f "$policy" && ! -L "$policy" ]] || return 0
+  [[ "$(stat -c '%u:%a' "$policy")" == "0:644" ]] || return 1
+  [[ "$previous" =~ ^releases/[0-9a-f]{40}$ && "$previous" != "releases/$sha" ]] || return 0
+  [[ "$(readlink -e "$base/current")" == "$release" ]] || return 1
+  [[ "$(realpath -e "$releases")" == "$releases" ]] || return 1
+  [[ -d "$base/$previous" && ! -L "$base/$previous" ]] || return 1
+  [[ "$(cat "$base/$previous/release.sha")" == "${previous#releases/}" ]] || return 1
+  [[ -f "$base/$previous/api/dist/main.js" && -f "$base/$previous/web/server.js" ]] || return 1
+  mounts="$(findmnt -rn -o TARGET)" || return 1
+  if printf '%s\n' "$mounts" | grep -Eq "^$releases(/|$)"; then return 1; fi
+  for protected in "$release" "$base/$previous"; do
+    while IFS= read -r -d '' link; do
+      target="$(realpath -e "$link")" || return 1
+      [[ "$target" == "$protected/"* ]] || return 1
+    done < <(find "$protected" -type l -print0)
+  done
+  # Validate the entire set before deleting any managed historical bundle.
+  local -a candidates=()
+  for candidate in "$releases"/*; do
+    [[ -e "$candidate" || -L "$candidate" ]] || continue
+    [[ "$candidate" != "$release" && "$candidate" != "$base/$previous" ]] || continue
+    name="${candidate##*/}"
+    [[ "$name" =~ ^[0-9a-f]{40}$ && -d "$candidate" && ! -L "$candidate" ]] || return 1
+    [[ "$(realpath -e "$candidate")" == "$candidate" ]] || return 1
+    [[ -f "$candidate/release.sha" && ! -L "$candidate/release.sha" ]] || return 1
+    [[ "$(cat "$candidate/release.sha")" == "$name" ]] || return 1
+    extra="$(find "$candidate" -mindepth 1 -maxdepth 1 ! -name api ! -name web ! -name release.sha -print -quit)" || return 1
+    [[ -z "$extra" ]] || return 1
+    candidates+=("$candidate")
+  done
+  for candidate in "${candidates[@]}"; do
+    [[ "$(readlink -e "$base/current")" == "$release" ]] || return 1
+    rm -rf --one-file-system -- "$candidate" || return 1
+    [[ ! -e "$candidate" ]] || return 1
+    printf 'Removed historical ERP release: %s\n' "${candidate##*/}"
+  done
+  du -sh "$releases" || return 1
+}
+
+# The deployment lock is still held. Never roll back an already healthy
+# deployment because a maintenance operation failed.
+switched=0
+if ! prune_historical_releases; then
+  echo "WARNING: ERP retention skipped or incomplete; operator review required" >&2
+fi
+
 printf 'DRVO ERP staging deployment successful: %s\n' "$sha"

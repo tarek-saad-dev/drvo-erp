@@ -113,3 +113,14 @@ Staging deploy readiness is not the same as ERP database readiness:
 `ChatGPT / Cursor → feature branch → PR → K0/K1/K3 + DevOps CI → merge to main → GitHub Actions manual Staging Deploy → verified preview`.
 
 Production deployment stays separate and requires its own approval gates; a green staging deploy does not imply financial/account security or production readiness.
+
+
+## Managed release retention (operator opt-in)
+
+After review and tests, install the exact reviewed receiver revision at `/usr/local/libexec/drvoerp-receive` as root, mode 0755, using an atomic replacement while holding `/srv/drvo-erp/deploy/.deploy.lock`. Do not rerun the one-time SSH setup or restart services merely to install the receiver.
+
+Before enabling retention, verify the release directory is exclusive to the two managed ERP services: inspect all systemd/cron/deployment references, open files as root, mounts, and symlinks. Verify both service health endpoints and the current/predecessor release identities. Then create the root-owned 0644 marker `/etc/drvoerp-release-retention.enabled` (remove the marker to disable retention).
+
+On a successful switch, the receiver retains current and immediately preceding release under the deployment lock, validates historical bundle names and metadata before deletion, and logs maintenance failures without rolling back a healthy deployment. A same-SHA deploy or missing predecessor skips pruning. This is limited to managed ERP release artifacts; it must never touch SQL, application data, credentials or other projects. The unprivileged receiver cannot independently inspect every other user's process, so the root operator's exclusive-use review is essential.
+
+Retain the local predecessor until an independently tested offsite recovery path exists. Reducing to one local release requires a separate reviewed change. Do not deploy this revision before testing successful and failed switches, same-SHA retries, unexpected content, mounts, and pruning failures.

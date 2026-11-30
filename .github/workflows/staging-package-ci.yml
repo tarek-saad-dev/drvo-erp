@@ -21,6 +21,8 @@ jobs:
       - name: Validate staging receiver shell scripts
         run: |
           bash -n ops/staging/receive-release.sh
+          bash -n ops/staging/test-release-retention.sh
+          bash ops/staging/test-release-retention.sh
           bash -n ops/staging/prepare-host-once.sh
           bash -n ops/staging/start-web.sh
           bash -n ops/staging/start-api.sh
